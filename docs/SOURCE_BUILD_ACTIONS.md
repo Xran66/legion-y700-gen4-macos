@@ -7,6 +7,7 @@
 - 上游固定在 `yzddmr6/onepluspad-2pro-macos@c5dee36fa8637bc6b558168fc0609f5ae8750547`。新流程从该提交的源码归档开始，校验归档 SHA-256，把八份 elden 补丁复制到临时目录**只做 LF 规范化**后逐份 `git apply`，再复制 `boards/elden` 和 `config/elden_config.toml`。原补丁与原始源码不会被改写。
 - 两份额外的构建补丁会让 ErhaiStatus 从固定源码提交编译；检查 `elden` profile 的模块与音频策略、合并该 profile 的 `extra_boot_args`、自动选择屏幕方向；容器镜像只在本次私有构建中从锁定的 Dockerfile 构建一次（`--pull --no-cache`），禁止拉取预构建工具链镜像；缺少专用私有 recipe 时拒绝运行。
 - **没有从上游编译出 `erhai-abl.dtb` 的代码。** 上游把它取自 `ubuntu-pad2pro-v1.0.2-setup-boot.img`，固定 SHA-256 为 `15ddb7e3c7615cafed99f76894657b677ddb45bd6de913894af14be742d2725d`；其中的 DTB 固定 SHA-256 为 `589c53702c3e15bef08a018f46ac177aa5f84331dab1a917c2d285a52f7c4668`。上游另有一个 `build-erhai-abl-symbols.py`，但它需要本机原厂的 `vendor_boot.img`、`dtbo.img` 和主线的 `sm8750-erhai.dtb`，不是这个仓库已有的纯源码步骤。因此**严格全源码模式默认失败**。只有在手动触发时明确打开 `allow_pinned_abl_dtb`，才只允许从锁定 setup-boot 镜像取这个打包 DTB；那是一个明确例外，不应宣传为全部源码构建。Linux Image/initramfs 不参与这个例外。
+  - 这个例外还有**设备适配风险**：setup 包属于一加 `erhai`，仓库没有证明它内含的启动设备树可安全用于联想 TB322FC。打开例外后产物也不能视为已通过实机启动验证，**不要刷入平板**；它只适合排错、对照编译输入或验证工作流，不能提供可直接刷写的成品保证。
 - ErhaiStatus 的发布 zip 已从编译路径移除；改为在宿主机按 `scripts/source_build/erhaistatus-source.lock.toml` 的固定 commit 获取源码，再由与其它工具相同的交叉编译器编译、签名。
 - 三个可复用的 Adreno 文件（`gen80000_gmu.bin`、`gen80000_sqe.fw`、`gen80000_aqe.fw`）留在上游源码中，本次不再从平板提取。它们在上游与目标引脚相符。
 - **尚未在具备 Docker、KVM、75 GiB 输出空间与私有 Apple 输入的机器上执行完整构建，也尚未在设备上刷写。** 已执行的检查见文末。

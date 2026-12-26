@@ -14,7 +14,7 @@
       "rank": 1,
       "pin_key": "zap_mbn_sha256",
       "expected_bytes": 12088,
-      "device_source": "mounted vendor_a:/firmware/gen80000_zap.mbn"
+      "device_source": "read-only vendor_a or vendor_b mount:/firmware/gen80000_zap.mbn (owner selects)"
     },
     {
       "name": "vpu35_4v.mbn",
@@ -24,7 +24,7 @@
       "rank": 2,
       "pin_key": "vpu35_mbn_sha256",
       "expected_bytes": 2392776,
-      "device_source": "mounted vendor_a:/firmware/vpu35_4v.mbn"
+      "device_source": "read-only vendor_a or vendor_b mount:/firmware/vpu35_4v.mbn (owner selects)"
     },
     {
       "name": "novatek_ts_csot_3k_fw.bin",
@@ -34,7 +34,7 @@
       "rank": 3,
       "pin_key": "touch_fw_sha256",
       "expected_bytes": 253952,
-      "device_source": "mounted vendor_a:/firmware/novatek_ts_csot_3k_fw.bin"
+      "device_source": "read-only vendor_a or vendor_b mount:/firmware/novatek_ts_csot_3k_fw.bin (owner selects)"
     },
     {
       "name": "aw882xx_acf.bin",
@@ -44,7 +44,7 @@
       "rank": 4,
       "pin_key": "aw88461_acf_sha256",
       "expected_bytes": 1792,
-      "device_source": "mounted vendor_a:/firmware/aw882xx_acf.bin"
+      "device_source": "read-only vendor_a or vendor_b mount:/firmware/aw882xx_acf.bin (owner selects)"
     },
     {
       "name": "amss20.bin",
@@ -54,7 +54,7 @@
       "rank": 5,
       "pin_key": "wifi_amss_sha256",
       "expected_bytes": 6959168,
-      "device_source": "mounted modem at /firmware/image/peach/amss20.bin"
+      "device_source": "currently mounted TWRP modem at /firmware/image/peach/amss20.bin"
     },
     {
       "name": "phy_ucode20.elf",
@@ -64,7 +64,7 @@
       "rank": 6,
       "pin_key": "wifi_phy_ucode_sha256",
       "expected_bytes": 290816,
-      "device_source": "mounted modem at /firmware/image/peach/phy_ucode20.elf"
+      "device_source": "currently mounted TWRP modem at /firmware/image/peach/phy_ucode20.elf"
     },
     {
       "name": "aux_ucode20.elf",
@@ -74,7 +74,7 @@
       "rank": 7,
       "pin_key": "wifi_aux_ucode_sha256",
       "expected_bytes": 61440,
-      "device_source": "mounted modem at /firmware/image/peach/aux_ucode20.elf"
+      "device_source": "currently mounted TWRP modem at /firmware/image/peach/aux_ucode20.elf"
     },
     {
       "name": "bdwlan.elf",
@@ -84,7 +84,7 @@
       "rank": 8,
       "pin_key": "wifi_bdwlan_sha256",
       "expected_bytes": 125420,
-      "device_source": "mounted modem at /firmware/image/peach/bdwlan.elf"
+      "device_source": "currently mounted TWRP modem at /firmware/image/peach/bdwlan.elf"
     },
     {
       "name": "regdb.bin",
@@ -94,7 +94,7 @@
       "rank": 9,
       "pin_key": "wifi_regdb_sha256",
       "expected_bytes": 24278,
-      "device_source": "mounted modem at /firmware/image/peach/regdb.bin"
+      "device_source": "currently mounted TWRP modem at /firmware/image/peach/regdb.bin"
     },
     {
       "name": "qdss_trace_config_v2.cfg",
@@ -104,7 +104,7 @@
       "rank": 10,
       "pin_key": "wifi_qdss_sha256",
       "expected_bytes": 6237,
-      "device_source": "mounted modem at /firmware/image/peach/qdss_trace_config_v2.cfg"
+      "device_source": "currently mounted TWRP modem at /firmware/image/peach/qdss_trace_config_v2.cfg"
     }
   ]
 }
