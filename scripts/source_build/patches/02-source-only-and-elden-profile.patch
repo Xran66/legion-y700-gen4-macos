@@ -16,7 +16,7 @@ diff --git a/tools/build b/tools/build
      pin = PIN['linux_boot']
      path = directory / pin['filename']
      stage_file(pin, inputs, path)
-@@ -124,6 +132,53 @@
+@@ -124,6 +132,87 @@
  
  def _active_board_name():
      return os.environ.get('ERHAI_BOARD', 'erhai')
@@ -45,7 +45,15 @@ diff --git a/tools/build b/tools/build
 +
 +
 +def _source_only_container_image(inputs, directory, tag):
-+    """Build the pinned Dockerfile once from scratch, then reuse only the image made in this run."""
++    """Build the pinned build container from its Dockerfile once per owner-private run.
++
++    Docker treats a positional ``-`` as a build *context*, not as Dockerfile text.
++    Read the locked Dockerfile explicitly via ``--file -`` and pass a real, empty
++    context directory. This Dockerfile has no host-context COPY/ADD inputs; every
++    COPY uses a stage of the same Dockerfile. A JSON receipt binds the tag to the
++    exact Dockerfile digest and image ID created in this run. Only that image can
++    be reused by later build steps.
++    """
 +    if os.environ.get('ERHAI_PULL_IMAGE') == '1':
 +        sys.exit('SOURCE-ONLY: refusing a prebuilt build container from the registry')
 +    record = os.environ.get('ELDEN_SOURCE_IMAGE_RECORD', '')
@@ -54,23 +62,67 @@ diff --git a/tools/build b/tools/build
 +    marker = Path(record)
 +    if marker.is_relative_to(REPO):
 +        sys.exit('SOURCE-ONLY: image receipt must not be inside the checkout')
-+    present = subprocess.run(['docker', 'image', 'inspect', tag], stdout=subprocess.DEVNULL,
-+                             stderr=subprocess.DEVNULL).returncode == 0
++    dockerfile = REPO / 'tools/build-support/Dockerfile'
++    dockerfile_sha = digest(dockerfile)
++
++    def image_id():
++        result = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', tag],
++                                capture_output=True, text=True)
++        return result.stdout.strip() if result.returncode == 0 else ''
++
 +    if marker.is_file():
-+        if marker.read_text().strip() != tag or not present:
-+            sys.exit('SOURCE-ONLY: image receipt exists but the built image is missing or changed; use a fresh output')
++        try:
++            receipt = json.loads(marker.read_text(encoding='utf-8'))
++        except (OSError, UnicodeError, json.JSONDecodeError):
++            receipt = {}
++        if not isinstance(receipt, dict):
++            receipt = {}
++        if (receipt.get('tag') != tag or receipt.get('dockerfile_sha256') != dockerfile_sha
++                or not receipt.get('image_id') or image_id() != receipt['image_id']):
++            sys.exit('SOURCE-ONLY: image receipt does not match the current image/Dockerfile; use a fresh output and remove the tag')
 +        return tag
-+    if present:
++    if image_id():
 +        sys.exit('SOURCE-ONLY: pre-existing Docker tag refused; remove it before this dedicated run')
++    context = marker.with_name(marker.name + '.empty-context')
 +    marker.parent.mkdir(parents=True, exist_ok=True)
-+    with (REPO / 'tools/build-support/Dockerfile').open('rb') as stream:
-+        run('docker', 'build', '--platform', 'linux/amd64', '--pull', '--no-cache', '-t', tag, '-', stdin=stream)
-+    marker.write_text(tag + '\n')
++    try:
++        context.mkdir(mode=0o700)
++        with dockerfile.open('rb') as stream:
++            run('docker', 'build', '--file', '-', '--platform', 'linux/amd64', '--pull', '--no-cache', '--tag', tag,
++                context, stdin=stream)
++    finally:
++        try:
++            context.rmdir()
++        except OSError:
++            pass
++    built_id = image_id()
++    if not built_id:
++        sys.exit('SOURCE-ONLY: Docker did not report an image ID after the source build')
++    marker.write_text(json.dumps({'schema': 1, 'tag': tag, 'image_id': built_id,
++                                  'dockerfile_sha256': dockerfile_sha}, sort_keys=True) + '\n', encoding='utf-8')
 +    return tag
  
  
  def _board_env_args():
-@@ -940,6 +995,8 @@
+@@ -535,7 +624,7 @@
+ def ensure_driver_groups(output, inputs, groups, versions, persistent=False):
+     pc = product_cache_tools()
+     cache_root = pc['resolve'](inputs)
+-    image = PIN['container']['image']
++    image = container_image(inputs, output)
+     missing = []
+     for group in groups:
+         ver = versions[group]
+@@ -930,7 +1019,7 @@
+         build_kernel_fresh(output, inputs, replace=True)
+         return
+     kernel_flags = ['--incremental', *(['--refresh-headers'] if mode == 'refresh-headers' else [])]
+-    in_container(output, inputs, PIN['container']['image'], 'kernel.py', *kernel_flags)
++    in_container(output, inputs, container_image(inputs, output), 'kernel.py', *kernel_flags)
+     (output / 'builder/out/k27/kernel.from-cache').unlink(missing_ok=True)
+     (output / 'builder/out/k27/kernel.inputs.sha256').write_text(kver)
+     (output / 'builder/out/k27/kernel.local-sdk.sha256').write_text(kver)
+@@ -940,6 +1029,8 @@
  
  def container_image(inputs, directory):
      tag = PIN['container']['image']
@@ -79,7 +131,7 @@ diff --git a/tools/build b/tools/build
      if subprocess.run(['docker', 'image', 'inspect', tag], stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL).returncode:
          registry = PIN['container'].get('registry')
-@@ -1251,6 +1308,9 @@
+@@ -1251,6 +1342,9 @@
      # dmesg reaches back to the start of the boot; the 128 KiB default loses it within minutes. 1 MiB is XNU's largest
      # (bsd/sys/msgbuf.h MAX_MSG_BSIZE).
      args += ' msgbuf=1048576'
@@ -89,7 +141,7 @@ diff --git a/tools/build b/tools/build
      if boot_args:
          args = merge_boot_args(args, boot_args)
      return args
-@@ -1261,6 +1321,8 @@
+@@ -1261,6 +1355,8 @@
      directory = output / 'boot-inputs'
      directory.mkdir(exist_ok=True)
      abl_dtb = directory / 'erhai-abl.dtb'
@@ -98,7 +150,16 @@ diff --git a/tools/build b/tools/build
      if not (abl_dtb.is_file() and digest(abl_dtb) == PIN['linux_boot']['dtb_sha256']):
          abl_dtb.write_bytes(linux_release(inputs, directory)['dtb'])
      suffix = '-persistent' if persistent else ''
-@@ -1751,6 +1813,12 @@
+@@ -1426,7 +1522,7 @@
+     if saved == f'{base_key}\nprebuilt' and present:
+         return
+     if image is None:
+-        image = graphics_image(PIN['container']['image'])
++        image = graphics_image(container_image(inputs, output))
+     pc = product_cache_tools()
+     cache_root = pc['resolve'](inputs)
+ 
+@@ -1751,6 +1847,12 @@
  
  
  def _dispatch(args, output, inputs, mode, data_size):
@@ -111,7 +172,7 @@ diff --git a/tools/build b/tools/build
      if args.target == 'prebuilt':
          dist = args.dist.resolve()
          if dist.is_relative_to(REPO):
-@@ -1809,6 +1877,10 @@
+@@ -1809,6 +1911,10 @@
              run(sys.executable, __file__, 'collection', '--inputs', inputs, '--output', output, *mode)
              print(output / 'rotate/install.tar')
              return

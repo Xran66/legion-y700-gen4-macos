@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent
@@ -27,6 +29,104 @@ if not any((Path(p) / ("git.exe" if os.name == "nt" else "git")).is_file()
 import apply_pins
 import fwvault
 import prepare_source
+
+
+class SyntheticDeviceTests(unittest.TestCase):
+    """Exercise the TWRP collection state machine without ADB or a tablet."""
+
+    @staticmethod
+    def _data(item: dict, slot: str) -> bytes:
+        return hashlib.shake_256(f"synthetic:{item['name']}:{slot}".encode()).digest(item["expected_bytes"])
+
+    def _observed_lines(self, req: dict) -> tuple[str, str]:
+        vendor, wifi = [], []
+        for item in req["files"]:
+            if item["device_group"] == "vendor":
+                for slot in "ab":
+                    vendor.append(f"{fwvault.sha256(self._data(item, slot))}  /tmp/elden-fw-vendor-{slot}/firmware/{item['name']}")
+            else:
+                wifi.append(f"{fwvault.sha256(self._data(item, 'modem_b'))}  /firmware/image/peach/{item['name']}")
+        return "\n".join(vendor) + "\n", "\n".join(wifi) + "\n"
+
+    def test_probe_keeps_full_sources_and_ignores_unapproved_paths(self) -> None:
+        req = json.loads((TOOLS / "requirements.json").read_text(encoding="utf-8"))
+        vendor, wifi = self._observed_lines(req)
+        # An extra, unrelated hash line must not become a selectable firmware candidate.
+        with mock.patch.object(fwvault, "shell", side_effect=[vendor + "BAD LINE\n", wifi]):
+            observed = fwvault.list_candidates(req)
+        self.assertEqual(len(observed), 14)
+        self.assertIn("vendor_a:/firmware/gen80000_zap.mbn", [x["source"] for x in observed.values()])
+        self.assertIn("vendor_b:/firmware/gen80000_zap.mbn", [x["source"] for x in observed.values()])
+        self.assertTrue(all(x["source"].startswith(("vendor_a:", "vendor_b:")) or x["source"].startswith("modem_b:")
+                            for x in observed.values()))
+
+    def test_selection_records_bytes_and_read_plaintext_rechecks_selected_candidate(self) -> None:
+        req = json.loads((TOOLS / "requirements.json").read_text(encoding="utf-8"))
+        vendor, wifi = self._observed_lines(req)
+        with mock.patch.object(fwvault, "shell", side_effect=[vendor, wifi]):
+            observed = fwvault.list_candidates(req)
+        answers = io.StringIO("1\n" * len(req["files"]))
+        answers.isatty = lambda: True
+        with mock.patch.object(fwvault.sys, "stdin", answers), mock.patch("builtins.input", side_effect=lambda *_: answers.readline()):
+            records, accepted = fwvault.select_inputs(req, observed)
+        self.assertEqual(len(accepted), 10)
+        self.assertEqual(set(records), {x["target"] for x in req["files"]})
+        self.assertTrue(all("bytes" in x and "sha256" in x and ":/" in x["source"] for x in records.values()))
+        zap = next(item for item in req["files"] if item["name"] == "gen80000_zap.mbn")
+        chosen = next(c for i, c in accepted if i["name"] == zap["name"])
+        self.assertEqual(chosen["bytes"], zap["expected_bytes"])
+        self.assertEqual(chosen["source"], "vendor_a:/firmware/gen80000_zap.mbn")
+        with mock.patch.object(fwvault, "adb", return_value=self._data(zap, "a")), \
+             mock.patch.object(fwvault, "shell", return_value=""):
+            self.assertEqual(fwvault.read_plaintext(zap, chosen, req), self._data(zap, "a"))
+
+    def test_end_to_end_synthetic_collection_encrypts_and_verifies(self) -> None:
+        req = json.loads((TOOLS / "requirements.json").read_text(encoding="utf-8"))
+        vendor, wifi = self._observed_lines(req)
+
+        def fake_adb(*args: str, text: bool = True):
+            script = args[1]
+            if "/firmware/image/peach/" in script:
+                name = re.search(r"/firmware/image/peach/([^'\"]+)", script).group(1)
+                item = next(x for x in req["files"] if x["name"] == name)
+                return self._data(item, "modem_b")
+            slot = re.search(r"elden-fw-vendor-([ab])", script).group(1)
+            name = re.search(r"/firmware/([^'\"]+)", script).group(1)
+            item = next(x for x in req["files"] if x["name"] == name)
+            return self._data(item, slot)
+
+        def fake_shell(script: str) -> str:
+            if "sha256sum" in script:
+                return vendor if "elden-fw-vendor" in script else wifi
+            # The mount cleanup after a vendor read must be tolerant of an idempotent call.
+            return ""
+
+        with tempfile.TemporaryDirectory() as td:
+            vault = Path(td) / "private"
+            fwvault.initialize(vault)
+            answers = io.StringIO("1\n" * len(req["files"]))
+            answers.isatty = lambda: True
+            with mock.patch.object(fwvault, "require_twrp"), \
+                 mock.patch.object(fwvault, "shell", side_effect=fake_shell), \
+                 mock.patch.object(fwvault, "provenance", return_value={"schema": 1, "properties": {}}), \
+                 mock.patch.object(fwvault, "adb", side_effect=fake_adb), \
+                 mock.patch.object(fwvault.sys, "stdin", answers), \
+                 mock.patch("builtins.input", side_effect=lambda *_: answers.readline()):
+                fwvault.collect(vault, False)
+            manifest = json.loads((vault / fwvault.MANIFEST).read_text(encoding="utf-8"))
+            self.assertEqual(len(manifest["files"]), 10)
+            self.assertTrue(all("sha256" in x and "ciphertext" in x for x in manifest["files"].values()))
+            self.assertEqual(set(json.loads((vault / fwvault.MANIFEST).read_text(encoding="utf-8"))["files"]),
+                             {x["target"] for x in req["files"]})
+            for record in manifest["files"].values():
+                self.assertNotEqual((vault / record["ciphertext"]).read_bytes()[:16], self._data(
+                    next(x for x in req["files"] if x["name"] == record["name"]), "a")[:16])
+            # Age decrypts in RAM and checks the exact byte/digest selected during collection.
+            fwvault.verify_vault(vault, True)
+            self.assertTrue((vault / fwvault.PIN_OVERLAY).is_file())
+            for record in manifest["files"].values():
+                self.assertNotIn(self._data(next(x for x in req["files"] if x["name"] == record["name"]), "a"),
+                                 (vault / record["ciphertext"]).read_bytes())
 
 
 class SourceAuditTests(unittest.TestCase):
@@ -81,6 +181,10 @@ class SourceAuditTests(unittest.TestCase):
         for word in ("SOURCE-ONLY BLOCKER", "ELDEN_ALLOW_PINNED_ABL_DTB", "ELDEN_HIDPI_PORTRAIT",
                      "ELDEN_SOURCE_IMAGE_RECORD", "--no-cache", "--pull", "extra_boot_args"):
             self.assertIn(word, p)
+        self.assertIn("'--file', '-'", p)
+        self.assertIn("'--tag', tag,", p)
+        self.assertIn("receipt['image_id']", p)
+        self.assertIn("'dockerfile_sha256': dockerfile_sha", p)
         self.assertNotIn("ERHAI_PULL_IMAGE=1", p)
         command_lines = [line for line in p.splitlines()
                          if not line.lstrip().startswith("#") and line.startswith("+")]

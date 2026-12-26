@@ -172,12 +172,15 @@ def list_candidates(req: dict) -> dict[str, dict]:
                 vendor_match = re.fullmatch(r"/tmp/elden-fw-vendor-([ab])/firmware/[^/]+", path)
                 if not vendor_match:
                     raise SystemExit("REFUSING: vendor lookup returned an unexpected path")
-                key = "vendor_" + vendor_match.group(1)
+                slot = vendor_match.group(1)
+                key = "vendor_" + slot
+                source = f"vendor_{slot}:/firmware/{Path(path).name}"
             else:
                 if path != f"/firmware/image/peach/{Path(path).name}":
                     raise SystemExit("REFUSING: Wi-Fi lookup returned an unexpected path")
                 key = "modem_b"
-            result[f"{key}:{Path(path).name}"] = {"sha256": digest, "source": key + ":/" + Path(path).name}
+                source = f"modem_b:/firmware/image/peach/{Path(path).name}"
+            result[f"{key}:{Path(path).name}"] = {"sha256": digest, "source": source}
     return result
 
 
@@ -203,7 +206,9 @@ def select_inputs(req: dict, observed: dict[str, dict]) -> tuple[dict, list]:
             if answer.lower() in ("s", "skip", ""):
                 break
             if answer.isdigit() and 1 <= int(answer) <= len(choices):
-                chosen = choices[int(answer) - 1]
+                # The device-side read is checked again against this declared byte
+                # count and the observed digest before any vault byte is written.
+                chosen = dict(choices[int(answer) - 1], bytes=item["expected_bytes"])
                 records[item["target"]] = {"name": name, "bytes": item["expected_bytes"], "sha256": chosen["sha256"], "source": chosen["source"]}
                 accepted.append((item, chosen))
                 break

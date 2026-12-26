@@ -64,7 +64,7 @@
 4. 工作流把 Apple 输入复制到每 run 的新目录后删除其中旧的 `products`、`compile-cache`、`prebuilt`、`git` 缓存，避免已构建的 XNU/图形/辅助工具混入本次结果。Apple 输入绝不进入 checkout。每次 run 生成仅存在于这台机器的私有账号 recipe，密码随机且不打印。
 5. **当前默认会被明确的源码缺口挡住**：`allow_pinned_abl_dtb=no` 时，步骤在构建前拒绝。只有此输入选 `yes` 才走“唯一打包 DTB 例外”，并在日志中显式注明。还需要显式选择 `disk_gib`：`256` 对应 macOS 盘 214422 MiB，`512` 对应 458486 MiB；只按**平板 UFS 容量**选，不是 RAM 容量。不需要也不要在 GitHub Secrets 里放平板密码、Apple 密钥、固件密钥或固件明文；本流程不会 `upload-artifact`，也不创建 GitHub Release。
 6. 不要把公共 fork 的 PR 直接路由到能读取私有 Apple 材料的 runner。仅在受信任 `main` 上手动运行；分支保护只允许你自己合并。自托管 runner 上的 Docker daemon、构建脚本和输出由你掌控；永久删除旧 Docker 镜像、临时目录、旧运行日志需按你的运行器策略管理。
-7. 运行器上预存的 Docker 构建镜像同名 tag **会在本次没有新鲜构建回执时被拒绝**；重新运行前要由运维移除这次测试的镜像，或为每次验证换成干净 runner。这样避免先前的构建产物被误记为这次从源码生成。成功线是上游 preflight 通过、内核/驱动/固件/系统盘/BOOT.BIN 全生成，最后调用仓库现有 `scripts/verify_release.py --boot-bin ... --project-img ...` 语义的发布检查（不禁止当前 profile 有意启用的 5 个 caution 模块，否则会误报失败）。未签名 `boot_a`、未做 Stage 2B 打包及实机启动，所以即使通过也只说明构建产物满足当前静态门禁，不等于可刷机或已验证启动。该检查只对 `/Users/.../BOOT.BIN`、`erhai-esp.fd`、项目/数据种子计算 SHA-256，不会耗时读取完整的 448 GiB 稀疏 `disk.img`。目前此线尚未跑通，不作为成功承诺。
+7. 镜像构建只把锁定的 Dockerfile 经标准输入交给 `docker build --file -`，上下文是空目录；此前把 Dockerfile 文本放在 `docker build -` 的位置参数上，Docker CLI 会把它当**构建上下文归档**而不是 Dockerfile，因此已修正。镜像构建需要能拉取锁定 Ubuntu 基础层及快照包；这项网络访问只发生在构建镜像时，之后的编译容器 `docker run` 均断网。镜像回执 `$ELDEN_WORK/image-receipt` 是 JSON，绑定 Dockerfile SHA-256 和刚构建出的实际 image ID；运行器上同名的预存 Docker 镜像 tag **会在没有匹配回执时被拒绝**，回执中的 image ID 或 Dockerfile 哈希不符也同样拒绝。重新运行前要由运维移除测试镜像，或换成干净 runner。这样避免先前的构建产物被误记为这次从源码生成。成功线是上游 preflight 通过、内核/驱动/固件/系统盘/BOOT.BIN 全生成，最后调用仓库现有 `scripts/verify_release.py --boot-bin ... --project-img ...` 语义的发布检查（不禁止当前 profile 有意启用的 5 个 caution 模块，否则会误报失败）。未签名 `boot_a`、未做 Stage 2B 打包及实机启动，所以即使通过也只说明构建产物满足当前静态门禁，不等于可刷机或已验证启动。该检查只对 `/Users/.../BOOT.BIN`、`erhai-esp.fd`、项目/数据种子计算 SHA-256，不会耗时读取完整的 448 GiB 稀疏 `disk.img`。目前此线尚未跑通，不作为成功承诺。
 
 ## 私有运行时输入：仅本机加密流程
 
@@ -89,8 +89,8 @@ python scripts/source_build/fwvault.py verify --vault ../elden-private --private
 
 ## 已执行与未执行
 
-- 已执行（Windows 开发机，Python 3.12）：应用八份 elden 补丁并对两份新增补丁做 `git apply --check`；上游 `tools/build` 的 Python 语法检查；用合成哈希运行 `apply_pins` 的非设备路径，确认只改选定的十个引脚及两个编译进入的 digest，不碰 OnePlus 禁用哈希；`fwvault` age X25519 往返与“不覆盖已有库”测试；用真实固定源码归档重建临时树并通过静态审计（预期报告四个阻塞，其中 DTB 是硬阻断）。
-- 未执行：没有在 x86_64 Linux/KVM 上运行上游 preflight；没有编译 XNU、UEFI、图形驱动、系统盘或 BOOT.BIN；没有最终镜像验证、没有刷机、没有测试启动。上述静态检查和单元测试通过不能替代实测。
+- 已执行（Windows 开发机，Python 3.12）：固定上游归档重新进入新暂存目录并应用两份新增补丁、编译检查、静态审计通过（预期仍报告四个阻塞，其中 DTB 是所有源码构建的硬阻断）；13 个 Python 合成测试通过，包括模拟 TWRP 的 14 个候选解析、按项交互选择、两次读取哈希/字节核对、age 加解密、卸载清理、本地 vault 明文校验与圆整；用合成哈希验证 `apply_pins` 只更新十个引脚及两个编译进入的 digest，不碰 OnePlus 禁用禁值；Docker 命令参数与回执校验只做了源码/文档级断言，**当前 Windows 开发环境没有 Docker daemon，未实际运行容器**。
+- 未执行：没有在 x86_64 Linux/KVM 上实际运行 Docker 镜像构建或上游 preflight；无 Linux/KVM 编译 XNU、UEFI、图形驱动、系统盘或 BOOT.BIN；没有最终镜像验证、没有刷机、没有测试启动；没有连接平板或生产真实 vault。上述静态检查和合成测试通过不能替代编译与实机验证。
 
 ## 相关文件
 
