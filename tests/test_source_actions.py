@@ -32,6 +32,11 @@ class SourceActionsGate(unittest.TestCase):
         self.assertIn("JOB_STATUS", workflow)
         self.assertIn('if os.environ.get("JOB_STATUS") != "success":', workflow)
 
+    def test_source_build_docs_do_not_embed_developer_home_paths(self) -> None:
+        docs = (ROOT / "docs/SOURCE_BUILD_ACTIONS.md").read_text(encoding="utf-8")
+        for forbidden in ("/Users/", "/home/"):
+            self.assertNotIn(forbidden, docs)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
