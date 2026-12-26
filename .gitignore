@@ -64,3 +64,9 @@ local_config.toml
 *.local.sh
 *.bak
 *.pre-guard.bak
+
+# Private local certification inputs and build outputs: never tracked or uploaded.
+.private/
+*.age
+*.agessh
+*.partial

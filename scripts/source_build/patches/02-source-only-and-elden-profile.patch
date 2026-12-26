@@ -1,0 +1,124 @@
+diff --git a/tools/build b/tools/build
+--- a/tools/build
++++ b/tools/build
+@@ -73,6 +73,14 @@
+ def linux_release(inputs, directory):
+     """The released Linux Image and DTB, with the OS version and load addresses of its boot header, from the
+     pinned Ubuntu setup boot image (tools/boot-hook.py read_v2_boot)."""
++    if os.environ.get('ELDEN_SOURCE_ONLY') == '1':
++        if os.environ.get('ELDEN_ALLOW_PINNED_ABL_DTB') == '1':
++            print('EXPLICIT SOURCE-BUILD EXCEPTION: use only the packaging DTB from the pinned upstream '
++                  'setup-boot image; its Linux Image/initramfs are not used.', file=sys.stderr)
++        else:
++            sys.exit('SOURCE-ONLY BLOCKER: erhai-abl.dtb is not compiled by this repository; the upstream recipe needs '
++                     'stock vendor_boot.img/dtbo.img. No prebuilt setup-boot image is allowed unless the operator '
++                     'explicitly sets ELDEN_ALLOW_PINNED_ABL_DTB=1 for this one input.')
+     pin = PIN['linux_boot']
+     path = directory / pin['filename']
+     stage_file(pin, inputs, path)
+@@ -124,6 +132,53 @@
+ 
+ def _active_board_name():
+     return os.environ.get('ERHAI_BOARD', 'erhai')
++
++
++def _elden_profile():
++    """The selected elden profile for source builds; ensure it is the policy the run claims."""
++    if os.environ.get('ERHAI_BOARD') != 'elden':
++        return {}
++    name = os.environ.get('ELDEN_PROFILE', '')
++    config = REPO / 'config/elden_config.toml'
++    if not name or not config.is_file():
++        sys.exit('Source build requires ELDEN_PROFILE and config/elden_config.toml in the fork staging tree')
++    cfg = tomllib.loads(config.read_text(encoding='utf-8'))
++    if name not in cfg.get('profiles', {}):
++        sys.exit(f'Unknown elden profile: {name}')
++    profile = cfg['profiles'][name]
++    if [m.strip() for m in os.environ.get('ELDEN_MODULES', '').split(',') if m.strip()] != profile['modules']:
++        sys.exit(f'ELDEN_MODULES does not exactly match the ordered module list of {name}')
++    if bool(profile.get('require_elden_aw88461')) != (os.environ.get('ELDEN_AUDIO_AW88461') == '1'):
++        sys.exit(f'ELDEN_AUDIO_AW88461 does not match the audio policy of {name}')
++    forbidden = set(cfg.get('modules', {}).get('banned_module_names', [])) & set(profile['modules'])
++    if forbidden:
++        sys.exit(f'Refusing banned module(s) in {name}: {sorted(forbidden)}')
++    return profile
++
++
++def _source_only_container_image(inputs, directory, tag):
++    """Build the pinned Dockerfile once from scratch, then reuse only the image made in this run."""
++    if os.environ.get('ERHAI_PULL_IMAGE') == '1':
++        sys.exit('SOURCE-ONLY: refusing a prebuilt build container from the registry')
++    record = os.environ.get('ELDEN_SOURCE_IMAGE_RECORD', '')
++    if not record or not Path(record).is_absolute():
++        sys.exit('SOURCE-ONLY: ELDEN_SOURCE_IMAGE_RECORD must be an absolute private-run receipt path')
++    marker = Path(record)
++    if marker.is_relative_to(REPO):
++        sys.exit('SOURCE-ONLY: image receipt must not be inside the checkout')
++    present = subprocess.run(['docker', 'image', 'inspect', tag], stdout=subprocess.DEVNULL,
++                             stderr=subprocess.DEVNULL).returncode == 0
++    if marker.is_file():
++        if marker.read_text().strip() != tag or not present:
++            sys.exit('SOURCE-ONLY: image receipt exists but the built image is missing or changed; use a fresh output')
++        return tag
++    if present:
++        sys.exit('SOURCE-ONLY: pre-existing Docker tag refused; remove it before this dedicated run')
++    marker.parent.mkdir(parents=True, exist_ok=True)
++    with (REPO / 'tools/build-support/Dockerfile').open('rb') as stream:
++        run('docker', 'build', '--platform', 'linux/amd64', '--pull', '--no-cache', '-t', tag, '-', stdin=stream)
++    marker.write_text(tag + '\n')
++    return tag
+ 
+ 
+ def _board_env_args():
+@@ -940,6 +995,8 @@
+ 
+ def container_image(inputs, directory):
+     tag = PIN['container']['image']
++    if os.environ.get('ELDEN_SOURCE_ONLY') == '1':
++        return _source_only_container_image(inputs, directory, tag)
+     if subprocess.run(['docker', 'image', 'inspect', tag], stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL).returncode:
+         registry = PIN['container'].get('registry')
+@@ -1251,6 +1308,9 @@
+     # dmesg reaches back to the start of the boot; the 128 KiB default loses it within minutes. 1 MiB is XNU's largest
+     # (bsd/sys/msgbuf.h MAX_MSG_BSIZE).
+     args += ' msgbuf=1048576'
++    if data and os.environ.get('ERHAI_BOARD') == 'elden':
++        profile = _elden_profile()
++        boot_args = (*boot_args, *profile.get('extra_boot_args', []))
+     if boot_args:
+         args = merge_boot_args(args, boot_args)
+     return args
+@@ -1261,6 +1321,8 @@
+     directory = output / 'boot-inputs'
+     directory.mkdir(exist_ok=True)
+     abl_dtb = directory / 'erhai-abl.dtb'
++    if os.environ.get('ELDEN_SOURCE_ONLY') == '1':
++        linux_release(inputs, directory)
+     if not (abl_dtb.is_file() and digest(abl_dtb) == PIN['linux_boot']['dtb_sha256']):
+         abl_dtb.write_bytes(linux_release(inputs, directory)['dtb'])
+     suffix = '-persistent' if persistent else ''
+@@ -1751,6 +1813,12 @@
+ 
+ 
+ def _dispatch(args, output, inputs, mode, data_size):
++    if os.environ.get('ERHAI_BOARD') == 'elden':
++        profile = _elden_profile()
++        portrait = '0' if 'native-gop-display-rotate=90' in profile.get('extra_boot_args', []) else '1'
++        if os.environ.get('ELDEN_HIDPI_PORTRAIT', '') not in ('', portrait):
++            sys.exit(f'ELDEN_HIDPI_PORTRAIT conflicts with the selected elden profile (expected {portrait})')
++        os.environ['ELDEN_HIDPI_PORTRAIT'] = portrait
+     if args.target == 'prebuilt':
+         dist = args.dist.resolve()
+         if dist.is_relative_to(REPO):
+@@ -1809,6 +1877,10 @@
+             run(sys.executable, __file__, 'collection', '--inputs', inputs, '--output', output, *mode)
+             print(output / 'rotate/install.tar')
+             return
++    if args.target in ('desktop', 'volumes'):
++        recipe = None if args.recipe is None else str(Path(args.recipe).resolve())
++        if not recipe or not Path(recipe).is_file():
++            sys.exit(f'Source build target {args.target} requires --recipe to an owner-provided private account configuration')
+     if args.target == 'desktop':
+         graphics(output, inputs)
+         module = runpy.run_path(str(REPO / 'tools/build-support/desktop.py'))

@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Local encryption tooling only. Install in a dedicated virtualenv, not globally.
+cryptography==51.0.1
+pyrage==1.4.0

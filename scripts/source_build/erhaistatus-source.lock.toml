@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# ErhaiStatus is a companion app, not part of the uploaded macOS image. Compile it from the
+# source commit behind its v1.0.1 release; do not repackage or consume the release .zip.
+[source]
+url = "https://github.com/yzddmr6/ErhaiStatus.git"
+tag = "v1.0.1"
+commit = "027b40b11de6af8234ab7dcd941678f807618541"

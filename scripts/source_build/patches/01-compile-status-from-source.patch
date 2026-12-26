@@ -1,0 +1,79 @@
+diff --git a/tools/build-support/utilities.py b/tools/build-support/utilities.py
+--- a/tools/build-support/utilities.py
++++ b/tools/build-support/utilities.py
+@@ -53,22 +53,44 @@
+ 
+ 
+ def erhaistatus_pin():
+-    """The pinned ErhaiStatus release: url, filename, sha256 and version."""
+-    return tomllib.loads((PROJECT / 'pins/erhaistatus.lock.toml').read_text())['erhaistatus']
++    """The source commit of ErhaiStatus. Source builds never consume its release archive."""
++    return tomllib.loads((PROJECT / 'pins/erhaistatus-source.lock.toml').read_text())['source']
++
++
++def materialize_erhaistatus(work):
++    """Fetch the pinned source on the host; the compiler container has no network."""
++    pin = erhaistatus_pin()
++    tree = work / 'ErhaiStatus-source'
++    marker = tree / '.source-commit'
++    if marker.is_file() and marker.read_text() == pin['commit']:
++        return tree
++    shutil.rmtree(tree, ignore_errors=True)
++    tree.mkdir(parents=True)
++    def git(*args):
++        subprocess.run(['git', '-C', str(tree), *args], check=True)
++    git('init', '-q')
++    git('remote', 'add', 'origin', pin['url'])
++    git('fetch', '-q', '--depth=1', 'origin', pin['commit'])
++    git('checkout', '-q', '--detach', pin['commit'])
++    actual = subprocess.check_output(['git', '-C', str(tree), 'rev-parse', 'HEAD'], text=True).strip()
++    if actual != pin['commit']:
++        raise ValueError(f'Wrong ErhaiStatus source revision: {actual}')
++    marker.write_text(actual)
++    return tree
+ 
+ 
+ def stage_erhaistatus(work, root, signer):
+-    """The pinned release, unpacked into Applications and re-signed with Accessibility for the scroll-direction event
+-    tap, granted by the signature as userland/bt-probe gets Bluetooth."""
+-    app = root / 'Applications/ErhaiStatus.app'
+-    shutil.rmtree(app, ignore_errors=True)
+-    with zipfile.ZipFile(work / erhaistatus_pin()['filename']) as archive:
+-        archive.extractall(root / 'Applications')
++    """Compile ErhaiStatus with the same cross compiler as the other utilities, then sign the built app."""
++    pin = erhaistatus_pin()
++    tree = work / 'ErhaiStatus-source'
++    if not (tree / '.source-commit').is_file() or (tree / '.source-commit').read_text() != pin['commit']:
++        raise ValueError(f'ErhaiStatus source must be fetched by materialize_erhaistatus: {tree}')
+     entitlements = work / 'ErhaiStatus.entitlements.plist'
+     entitlements.write_bytes(plistlib.dumps({'com.apple.private.tcc.allow': ['kTCCServiceAccessibility']}))
+-    (app / 'Contents/MacOS/ErhaiStatus').chmod(0o755)
+-    subprocess.run([signer, 'sign', '--config-file', '/dev/null', '--entitlements-xml-file', entitlements, app],
+-                   check=True)
++    env = dict(os.environ, SDK=os.environ['MACOS_SDK'], CC='/usr/lib/llvm-21/bin/clang',
++               LD='/opt/apple-toolchain/bin/aarch64-apple-darwin-ld', SIGNER=signer)
++    subprocess.run([sys.executable, str(tree / 'build.py'), str(root / 'Applications'),
++                    '--entitlements', str(entitlements)], check=True, env=env)
+ 
+ 
+ def version():
+@@ -88,6 +110,7 @@
+             'esp_label': board.get('boot', {}).get('menu', {}).get('esp_label') or layout['ESP_NAME'],
+         },
+         'erhaistatus': erhaistatus_pin(),
++        'erhaistatus_build': 'source',
+         **({'erhai_board': os.environ['ERHAI_BOARD']} if os.environ.get('ERHAI_BOARD', 'erhai') != 'erhai' else {}),
+     }
+     state = hashlib.sha256(json.dumps(meta, sort_keys=True).encode())
+@@ -187,9 +210,8 @@
+             return root
+         pc['evict'](cache_root, 'utilities', key)
+     shutil.rmtree(root, ignore_errors=True)
+-    # The container has no network: the pinned release is staged here.
+-    pin = erhaistatus_pin()
+-    build['stage_file'](pin, inputs, work / pin['filename'])
++    # The container has no network: fetch the status source on the host before compiling.
++    materialize_erhaistatus(work)
+     build['graphics_compile'](output, inputs, 'utilities.py', build['container_image'](inputs, output))
+     tar_tmp = work / 'install.tar.tmp'
+     with tarfile.open(tar_tmp, 'w') as tar:

@@ -1,0 +1,110 @@
+{
+  "schema": 1,
+  "board": "TB322FC",
+  "source_baseline": "c5dee36fa8637bc6b558168fc0609f5ae8750547",
+  "profile": "gpu_touch_wifi_usb_s4b6b_dpuflip",
+  "disk_profile": "macos",
+  "note": "Only runtime inputs consumed by the elden source build which are absent or do not match its pinned SHA-256. Upstream files that already match are never collected from the tablet.",
+  "files": [
+    {
+      "name": "gen80000_zap.mbn",
+      "role": "GPU ZAP",
+      "target": "firmware/vendor/erhai/Adreno830/gen80000_zap.mbn",
+      "device_group": "vendor",
+      "rank": 1,
+      "pin_key": "zap_mbn_sha256",
+      "expected_bytes": 12088,
+      "device_source": "mounted vendor_a:/firmware/gen80000_zap.mbn"
+    },
+    {
+      "name": "vpu35_4v.mbn",
+      "role": "Iris VPU 3.5",
+      "target": "firmware/vendor/erhai/Sm8750Video-elden/vpu35_4v.mbn",
+      "device_group": "vendor",
+      "rank": 2,
+      "pin_key": "vpu35_mbn_sha256",
+      "expected_bytes": 2392776,
+      "device_source": "mounted vendor_a:/firmware/vpu35_4v.mbn"
+    },
+    {
+      "name": "novatek_ts_csot_3k_fw.bin",
+      "role": "Novatek touch controller",
+      "target": "firmware/vendor/erhai/novatek/novatek_ts_csot_3k_fw.bin",
+      "device_group": "vendor",
+      "rank": 3,
+      "pin_key": "touch_fw_sha256",
+      "expected_bytes": 253952,
+      "device_source": "mounted vendor_a:/firmware/novatek_ts_csot_3k_fw.bin"
+    },
+    {
+      "name": "aw882xx_acf.bin",
+      "role": "AW88461 amplifier configuration",
+      "target": "firmware/vendor/elden/audio/aw882xx_acf.bin",
+      "device_group": "vendor",
+      "rank": 4,
+      "pin_key": "aw88461_acf_sha256",
+      "expected_bytes": 1792,
+      "device_source": "mounted vendor_a:/firmware/aw882xx_acf.bin"
+    },
+    {
+      "name": "amss20.bin",
+      "role": "WCN7851 main firmware",
+      "target": "firmware/vendor/erhai/WCN7860/amss20.bin",
+      "device_group": "wifi",
+      "rank": 5,
+      "pin_key": "wifi_amss_sha256",
+      "expected_bytes": 6959168,
+      "device_source": "mounted modem at /firmware/image/peach/amss20.bin"
+    },
+    {
+      "name": "phy_ucode20.elf",
+      "role": "WCN7851 PHY microcode",
+      "target": "firmware/vendor/erhai/WCN7860/phy_ucode20.elf",
+      "device_group": "wifi",
+      "rank": 6,
+      "pin_key": "wifi_phy_ucode_sha256",
+      "expected_bytes": 290816,
+      "device_source": "mounted modem at /firmware/image/peach/phy_ucode20.elf"
+    },
+    {
+      "name": "aux_ucode20.elf",
+      "role": "WCN7851 auxiliary microcode",
+      "target": "firmware/vendor/erhai/WCN7860/aux_ucode20.elf",
+      "device_group": "wifi",
+      "rank": 7,
+      "pin_key": "wifi_aux_ucode_sha256",
+      "expected_bytes": 61440,
+      "device_source": "mounted modem at /firmware/image/peach/aux_ucode20.elf"
+    },
+    {
+      "name": "bdwlan.elf",
+      "role": "WCN7851 WLAN board firmware",
+      "target": "firmware/vendor/erhai/WCN7860/bdwlan.elf",
+      "device_group": "wifi",
+      "rank": 8,
+      "pin_key": "wifi_bdwlan_sha256",
+      "expected_bytes": 125420,
+      "device_source": "mounted modem at /firmware/image/peach/bdwlan.elf"
+    },
+    {
+      "name": "regdb.bin",
+      "role": "WCN7851 regulatory database",
+      "target": "firmware/vendor/erhai/WCN7860/regdb.bin",
+      "device_group": "wifi",
+      "rank": 9,
+      "pin_key": "wifi_regdb_sha256",
+      "expected_bytes": 24278,
+      "device_source": "mounted modem at /firmware/image/peach/regdb.bin"
+    },
+    {
+      "name": "qdss_trace_config_v2.cfg",
+      "role": "WCN7851 trace configuration",
+      "target": "firmware/vendor/erhai/WCN7860/qdss_trace_config_v2.cfg",
+      "device_group": "wifi",
+      "rank": 10,
+      "pin_key": "wifi_qdss_sha256",
+      "expected_bytes": 6237,
+      "device_source": "mounted modem at /firmware/image/peach/qdss_trace_config_v2.cfg"
+    }
+  ]
+}

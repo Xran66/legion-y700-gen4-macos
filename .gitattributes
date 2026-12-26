@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# A patch is an exact byte-level artifact: never convert its line endings on checkout.
+# The shipped patch bytes already match the pinned upstream blobs.
+*.patch -text -whitespace
+*.age binary
