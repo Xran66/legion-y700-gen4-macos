@@ -252,6 +252,13 @@ class SourceAuditTests(unittest.TestCase):
         self.assertIn('sha256sum "$OUT/BOOT.BIN" "$OUT/erhai-esp.fd"', wf)
         self.assertIn("all reused build, compiler and Git caches removed", wf)
         self.assertIn("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683", wf)
+        self.assertIn("allow_pinned_abl_dtb:", wf)
+        block = wf.split("allow_pinned_abl_dtb:", 1)[1].split("disk_gib:", 1)[0]
+        self.assertIn('default: "yes"', block)
+        self.assertIn('"no"', block)
+        self.assertIn("PRIVATE-APPROVED-SOURCE-BUILD", wf)
+        audit = (REPO / ".github/workflows/source-audit.yml").read_text(encoding="utf-8")
+        self.assertIn("--expect-prerequisites", audit)
 
     def test_readme_has_source_only_audit_pointer(self) -> None:
         readme = (REPO / "README.md").read_text(encoding="utf-8")

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-2-Clause-Patent
-"""Public, secret-free source-only audit. Never reads a device, vault, or Apple inputs."""
+"""Public, secret-free source-build audit with the approved OnePlus DTB exception.
+
+Never reads a device, vault, Apple inputs, or a setup-boot image.
+"""
 from __future__ import annotations
 
 import argparse
@@ -15,8 +18,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 
 
-def audit(stage: Path) -> tuple[list[str], list[str]]:
-    """Verify the source-only preparation and report the concrete remaining blockers."""
+def audit(stage: Path) -> tuple[list[str], list[str], str]:
+    """Verify preparation; return errors, remaining prerequisites, and the approved exception."""
     problems: list[str] = []
     requirements = json.loads((HERE / "requirements.json").read_text(encoding="utf-8"))
     cfg = tomllib.loads((stage / "config/elden_config.toml").read_text(encoding="utf-8"))
@@ -35,14 +38,16 @@ def audit(stage: Path) -> tuple[list[str], list[str]]:
         problems.append("strict source-only/profile hooks are missing")
     if "ELDEN_HIDPI_PORTRAIT" not in build:
         problems.append("display mode selection is missing")
-    # This public audit is expected to identify an unresolved input source. It must not
-    # claim the image can be built from source while the upstream packaging DTB comes
-    # from a prebuilt setup-boot image. A changed future implementation must say so.
-    blockers = [
-        "erhai-abl.dtb: strict source-only mode is blocked. Upstream takes it from a prebuilt "
-        "setup-boot image. Its build-erhai-abl-symbols.py needs device-specific vendor_boot.img "
-        "and dtbo.img (and a mainline DTB). Explicit opt-in ELDEN_ALLOW_PINNED_ABL_DTB=1 permits "
-        "only this packaging DTB from the pinned image; it is not a fully source-only build.",
+    # Owner approved reusing this one pinned upstream binary input. It remains an explicit
+    # exception, not a source-generated output. A future source implementation must replace
+    # both this statement and the exception record in the staged code/workflow.
+    exception = (
+        "erhai-abl.dtb: owner-approved explicit exception to use only this packaging DTB from "
+        "the pinned upstream OnePlus setup-boot image (DTB SHA-256 "
+        "589c53702c3e15bef08a018f46ac177aa5f84331dab1a917c2d285a52f7c4668). It is not compiled from "
+        "source and is not verified for TB322FC. All other inputs follow the documented source/missing-input rules."
+    )
+    prerequisites = [
         "Owner must confirm which hardware slot's GPU ZAP and VPU match their intended OS; "
         "the earlier read-only audit found different hashes in vendor_a for these two.",
         "Apple inputs (Xcode 26.5/26.1 SDKs, KDK 25F84, licensed IPSW members) are private and "
@@ -55,34 +60,45 @@ def audit(stage: Path) -> tuple[list[str], list[str]]:
     print("profile_modules=", len(profile["modules"]))
     print("firmware_inputs_expected=", len(requirements["files"]))
     print("compiled_from_source_outputs: none; this audit does not run the build")
+    print("APPROVED EXCEPTION:", exception)
     for problem in problems:
         print("ERROR:", problem)
-    for blocker in blockers:
-        print("BLOCKER:", blocker)
+    for prerequisite in prerequisites:
+        print("PREREQUISITE:", prerequisite)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-            summary.write("## Source-only readiness audit\n\n")
-            summary.write("**No image was built. The following are unresolved blocking conditions, not a passing build.**\n\n")
-            for blocker in blockers:
-                summary.write(f"- {blocker}\n")
+            summary.write("## Source-build readiness audit (approved OnePlus DTB exception)\n\n")
+            summary.write("**No image was built. Prerequisites below are not a passing build. "
+                          "The DTB exception is an explicitly approved non-source input, not compiled output.**\n\n")
+            summary.write(f"- APPROVED EXCEPTION: {exception}\n")
+            for prerequisite in prerequisites:
+                summary.write(f"- PREREQUISITE: {prerequisite}\n")
             for problem in problems:
                 summary.write(f"- ERROR: {problem}\n")
-    return problems, blockers
+    return problems, prerequisites, exception
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", type=Path, required=True)
-    parser.add_argument("--expect-blocked", action="store_true", help="exit 0 only if the known blockers are accurately reported")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--expect-prerequisites", action="store_true",
+                       help="exit 0 only if the known remaining prerequisites are accurately reported")
+    group.add_argument("--expect-blocked", action="store_true",
+                       help="deprecated alias for --expect-prerequisites")
     args = parser.parse_args()
-    problems, blockers = audit(args.stage)
+    problems, prerequisites, exception = audit(args.stage)
     if problems:
         return 1
-    if args.expect_blocked and not blockers:
-        print("UNEXPECTED: the audit no longer reports its reviewed blocker set; inspect and update the workflow.")
+    expect_prerequisites = args.expect_prerequisites or args.expect_blocked
+    if expect_prerequisites and not prerequisites:
+        print("UNEXPECTED: the audit no longer reports its reviewed prerequisite set; inspect and update the workflow.")
         return 3
-    # A non-blocked tree passed preparation checks, but this static audit is not a build.
-    return 0 if args.expect_blocked else 1
+    if not exception:
+        print("UNEXPECTED: the approved DTB exception was not reported.")
+        return 3
+    # Prerequisites are expected outside this public audit; passing is not a build.
+    return 0 if expect_prerequisites else 1
 
 
 if __name__ == "__main__":

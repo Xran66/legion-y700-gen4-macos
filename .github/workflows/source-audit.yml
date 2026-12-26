@@ -1,4 +1,4 @@
-name: Source-only readiness audit
+name: Source build readiness audit (approved OnePlus DTB exception)
 
 on:
   push:
@@ -54,8 +54,8 @@ jobs:
         run: |
           python3 scripts/source_build/prepare_source.py \
             --destination "$RUNNER_TEMP/source-stage"
-      - name: Audit actual staged sources and state remaining blockers
+      - name: Audit staged sources, approved exception, and remaining prerequisites
         run: |
           python3 scripts/source_build/source_audit.py \
             --stage "$RUNNER_TEMP/source-stage/onepluspad-2pro-macos-c5dee36fa8637bc6b558168fc0609f5ae8750547" \
-            --expect-blocked
+            --expect-prerequisites

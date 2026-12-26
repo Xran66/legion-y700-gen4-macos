@@ -1,18 +1,18 @@
 # 从源码构建：GitHub Actions 方案与当前缺失项
 
-本文件说明 [fork `Xran66/legion-y700-gen4-macos`](https://github.com/Xran66/legion-y700-gen4-macos) 的新源码构建入口。它**没有**使用 `elden-assemble-macos.py`、`elden-pack-prebuilt.py`、`elden-prebuilt-*.tar.zst` 或旧 `elden-pack-boot.sh` 中的预构建回退。普通静态审计可以在 GitHub 托管运行器上执行；完整镜像只能在**你自己的、符合条件的 Linux 自托管运行器**上执行，而且当前还有一个明确的源代码缺口（见下）。
+本文件说明 [fork `Xran66/legion-y700-gen4-macos`](https://github.com/Xran66/legion-y700-gen4-macos) 的新源码构建入口。它**没有**使用 `elden-assemble-macos.py`、`elden-pack-prebuilt.py`、`elden-prebuilt-*.tar.zst` 或旧 `elden-pack-boot.sh` 中的预构建回退。**除所有者明确批准的单个打包输入例外外，其余按源码构建**：`erhai-abl.dtb` 仍来自锁定的一加 `erhai` setup-boot 镜像，并未从源码生成。普通静态审计可在 GitHub 托管运行器上执行；完整镜像只能在**你自己的、符合条件的 Linux 自托管运行器**上执行。
 
 ## 当前结论（先看这里）
 
 - 上游固定在 `yzddmr6/onepluspad-2pro-macos@c5dee36fa8637bc6b558168fc0609f5ae8750547`。新流程从该提交的源码归档开始，校验归档 SHA-256，把八份 elden 补丁复制到临时目录**只做 LF 规范化**后逐份 `git apply`，再复制 `boards/elden` 和 `config/elden_config.toml`。原补丁与原始源码不会被改写。
 - 两份额外的构建补丁会让 ErhaiStatus 从固定源码提交编译；检查 `elden` profile 的模块与音频策略、合并该 profile 的 `extra_boot_args`、自动选择屏幕方向；容器镜像只在本次私有构建中从锁定的 Dockerfile 构建一次（`--pull --no-cache`），禁止拉取预构建工具链镜像；缺少专用私有 recipe 时拒绝运行。
-- **没有从上游编译出 `erhai-abl.dtb` 的代码。** 上游把它取自 `ubuntu-pad2pro-v1.0.2-setup-boot.img`，固定 SHA-256 为 `15ddb7e3c7615cafed99f76894657b677ddb45bd6de913894af14be742d2725d`；其中的 DTB 固定 SHA-256 为 `589c53702c3e15bef08a018f46ac177aa5f84331dab1a917c2d285a52f7c4668`。上游另有一个 `build-erhai-abl-symbols.py`，但它需要本机原厂的 `vendor_boot.img`、`dtbo.img` 和主线的 `sm8750-erhai.dtb`，不是这个仓库已有的纯源码步骤。因此**严格全源码模式默认失败**。只有在手动触发时明确打开 `allow_pinned_abl_dtb`，才只允许从锁定 setup-boot 镜像取这个打包 DTB；那是一个明确例外，不应宣传为全部源码构建。Linux Image/initramfs 不参与这个例外。
-  - 这个例外还有**设备适配风险**：setup 包属于一加 `erhai`，仓库没有证明它内含的启动设备树可安全用于联想 TB322FC。打开例外后产物也不能视为已通过实机启动验证，**不要刷入平板**；它只适合排错、对照编译输入或验证工作流，不能提供可直接刷写的成品保证。
+- **没有从上游编译出 `erhai-abl.dtb` 的代码。** 上游把它取自 `ubuntu-pad2pro-v1.0.2-setup-boot.img`，固定 SHA-256 为 `15ddb7e3c7615cafed99f76894657b677ddb45bd6de913894af14be742d2725d`；其中的 DTB 固定 SHA-256 为 `589c53702c3e15bef08a018f46ac177aa5f84331dab1a917c2d285a52f7c4668`。上游另有一个 `build-erhai-abl-symbols.py`，但它需要本机原厂的 `vendor_boot.img`、`dtbo.img` 和主线的 `sm8750-erhai.dtb`，不是这个仓库已有的纯源码步骤。**所有者已明确决定继续使用这个一加打包 DTB**，所以本 fork 的手动构建默认输入为 `allow_pinned_abl_dtb=yes`；其执行前检查仍拒绝 `no`，保留了严格的运行时 guard。这个选项只放行锁定 setup-boot 镜像里的 `erhai-abl.dtb`，不会跳过其它输入/哈希/安全门禁，也不应宣传为全部源码构建。Linux Image/initramfs 不参与这个例外。
+  - 这个例外还有**设备适配风险**：setup 包属于一加 `erhai`，仓库没有证明它内含的启动设备树可安全用于联想 TB322FC。选择这个例外后，产物仍不能视为已通过实机启动验证，也不能提供可直接刷写的成品保证；若进一步尝试实机使用，需要自行确认恢复路径并承担风险。
 - ErhaiStatus 的发布 zip 已从编译路径移除；改为在宿主机按 `scripts/source_build/erhaistatus-source.lock.toml` 的固定 commit 获取源码，再由与其它工具相同的交叉编译器编译、签名。
 - 三个可复用的 Adreno 文件（`gen80000_gmu.bin`、`gen80000_sqe.fw`、`gen80000_aqe.fw`）留在上游源码中，本次不再从平板提取。它们在上游与目标引脚相符。
 - **尚未在具备 Docker、KVM、75 GiB 输出空间与私有 Apple 输入的机器上执行完整构建，也尚未在设备上刷写。** 已执行的检查见文末。
 
-若要求“绝对全源码”，下一步必须补一个可复现、可审计的 `erhai-abl.dtb` 构建链：给出它依赖的开源输入、生成步骤、期望哈希，并确认为什么该产物适用于 TB322FC。当前流程宁可在此失败，也不把从预构建镜像里提取的文件称为源码编译。上面的显式例外不会修改源码引脚、不会放宽其它输入，也不会改用 OnePlus 的原厂固件。
+所有者已接受上述 DTB 例外的风险，不需要再把“严格源码路径”当成当前构建的硬阻塞。将来若要把该 DTB 也变成源码输出，仍需补一个可复现、可审计的 `erhai-abl.dtb` 构建链：给出它依赖的开源输入、生成步骤、期望哈希，并确认为什么该产物适用于 TB322FC。此例外只涉及 DTB，不会修改源码引脚、不会放宽其它输入，也不会改用 OnePlus 的原厂运行时固件。
 
 ## 从头编译缺什么
 
@@ -58,11 +58,11 @@
 
 ## GitHub Actions 与服务端设置
 
-1. 把代码推到 fork 的 `main` 后，[Source-only readiness audit](../../actions/workflows/source-audit.yml) 在标准 Ubuntu 运行器上执行：Python 合成测试 → 下载固定上游源码归档 → 应用八份补丁及新补丁 → 对真实暂存源码执行静态审计。它不访问设备，不读取 Apple 输入，不声明镜像编译成功。
+1. 把代码推到 fork 的 `main` 后，[source build readiness audit](../../actions/workflows/source-audit.yml) 在标准 Ubuntu 运行器上执行：Python 合成测试 → 下载固定上游源码归档 → 应用八份补丁及新补丁 → 对真实暂存源码执行静态审计。它把 DTB 例外与仍需提供的前提分开报告；不访问设备，不读取 Apple 输入，不声明镜像编译成功。
 2. [Elden full-source image build (private qualified runner)](../../actions/workflows/source-build.yml) 只能手动 `workflow_dispatch`（必须在 fork 的 `main`），需要输入 `PRIVATE-FULL-SOURCE`，且只有 `Xran66` 的 dispatch 才通过身份检查。若你转交 repo ownership，请同步改这两个限定与 runner 权限。
 3. 在这台私有运行器上设置 **Repository variables**（不是 GitHub secrets）：`ELDEN_PRIVATE_INPUTS` 指向本地 Apple 输入目录；`ELDEN_PRIVATE_VAULT` 指向本地 age 密文库目录；`ELDEN_PRIVATE_OUTPUT_ROOT` 指向可写且位于 checkout 之外的持久输出根目录（实际产物在其每个 run 的独立子目录）。三者必须是构建机绝对路径、位于 checkout 之外，输入/密文库和输出根不可互相嵌套。可另建 `elden-private-builder` environment 并开启 required reviewers；运行器账户必须具备读取两处输入与写输出的权限。输出根所在文件系统必须满足上游 75 GiB 可用空间要求；`$RUNNER_TEMP` 还要放得下源码、暂存 Apple 输入副本（建议另留显著空间）。
 4. 工作流把 Apple 输入复制到每 run 的新目录后删除其中旧的 `products`、`compile-cache`、`prebuilt`、`git` 缓存，避免已构建的 XNU/图形/辅助工具混入本次结果。Apple 输入绝不进入 checkout。每次 run 生成仅存在于这台机器的私有账号 recipe，密码随机且不打印。
-5. **当前默认会被明确的源码缺口挡住**：`allow_pinned_abl_dtb=no` 时，步骤在构建前拒绝。只有此输入选 `yes` 才走“唯一打包 DTB 例外”，并在日志中显式注明。还需要显式选择 `disk_gib`：`256` 对应 macOS 盘 214422 MiB，`512` 对应 458486 MiB；只按**平板 UFS 容量**选，不是 RAM 容量。不需要也不要在 GitHub Secrets 里放平板密码、Apple 密钥、固件密钥或固件明文；本流程不会 `upload-artifact`，也不创建 GitHub Release。
+5. **按所有者授权，`allow_pinned_abl_dtb` 的默认选择是 `yes`**：手动执行入口会明确记录这个“仅打包 DTB”例外；选择 `no` 会被拒绝。仍需显式选择 `disk_gib`：`256` 对应 macOS 盘 214422 MiB，`512` 对应 458486 MiB；只按**平板 UFS 容量**选，不是 RAM 容量。不需要也不要在 GitHub Secrets 里放平板密码、Apple 密钥、固件密钥或固件明文；本流程不会 `upload-artifact`，也不创建 GitHub Release。
 6. 不要把公共 fork 的 PR 直接路由到能读取私有 Apple 材料的 runner。仅在受信任 `main` 上手动运行；分支保护只允许你自己合并。自托管 runner 上的 Docker daemon、构建脚本和输出由你掌控；永久删除旧 Docker 镜像、临时目录、旧运行日志需按你的运行器策略管理。
 7. 镜像构建只把锁定的 Dockerfile 经标准输入交给 `docker build --file -`，上下文是空目录；此前把 Dockerfile 文本放在 `docker build -` 的位置参数上，Docker CLI 会把它当**构建上下文归档**而不是 Dockerfile，因此已修正。镜像构建需要能拉取锁定 Ubuntu 基础层及快照包；这项网络访问只发生在构建镜像时，之后的编译容器 `docker run` 均断网。镜像回执 `$ELDEN_WORK/image-receipt` 是 JSON，绑定 Dockerfile SHA-256 和刚构建出的实际 image ID；运行器上同名的预存 Docker 镜像 tag **会在没有匹配回执时被拒绝**，回执中的 image ID 或 Dockerfile 哈希不符也同样拒绝。重新运行前要由运维移除测试镜像，或换成干净 runner。这样避免先前的构建产物被误记为这次从源码生成。成功线是上游 preflight 通过、内核/驱动/固件/系统盘/BOOT.BIN 全生成，最后调用仓库现有 `scripts/verify_release.py --boot-bin ... --project-img ...` 语义的发布检查（不禁止当前 profile 有意启用的 5 个 caution 模块，否则会误报失败）。未签名 `boot_a`、未做 Stage 2B 打包及实机启动，所以即使通过也只说明构建产物满足当前静态门禁，不等于可刷机或已验证启动。该检查只对输出目录里的 `BOOT.BIN`、`erhai-esp.fd`、项目/数据种子计算 SHA-256，不会耗时读取完整的 448 GiB 稀疏 `disk.img`。目前此线尚未跑通，不作为成功承诺。
 
@@ -89,7 +89,7 @@ python scripts/source_build/fwvault.py verify --vault ../elden-private --private
 
 ## 已执行与未执行
 
-- 已执行（Windows 开发机，Python 3.12）：固定上游归档重新进入新暂存目录并应用两份新增补丁、编译检查、静态审计通过（预期仍报告四个阻塞，其中 DTB 是所有源码构建的硬阻断）；13 个 Python 合成测试通过，包括模拟 TWRP 的 14 个候选解析、按项交互选择、两次读取哈希/字节核对、age 加解密、卸载清理、本地 vault 明文校验与圆整；用合成哈希验证 `apply_pins` 只更新十个引脚及两个编译进入的 digest，不碰 OnePlus 禁用禁值；Docker 命令参数与回执校验只做了源码/文档级断言，**当前 Windows 开发环境没有 Docker daemon，未实际运行容器**。
+- 已执行（Windows 开发机，Python 3.12）：固定上游归档重新进入新暂存目录并应用两份新增补丁、编译检查、静态审计通过（现在报告一个已批准的一加 DTB 例外和三个仍需用户提供的条件，不再把已授权项当作尚未解决的阻塞）；13 个 Python 合成测试通过，包括模拟 TWRP 的 14 个候选解析、按项交互选择、两次读取哈希/字节核对、age 加解密、卸载清理、本地 vault 明文校验与圆整；用合成哈希验证 `apply_pins` 只更新十个引脚及两个编译进入的 digest，不碰 OnePlus 禁用禁值；Docker 命令参数与回执校验只做了源码/文档级断言，**当前 Windows 开发环境没有 Docker daemon，未实际运行容器**。
 - 未执行：没有在 x86_64 Linux/KVM 上实际运行 Docker 镜像构建或上游 preflight；无 Linux/KVM 编译 XNU、UEFI、图形驱动、系统盘或 BOOT.BIN；没有最终镜像验证、没有刷机、没有测试启动；没有连接平板或生产真实 vault。上述静态检查和合成测试通过不能替代编译与实机验证。
 
 ## 相关文件

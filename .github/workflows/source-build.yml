@@ -1,24 +1,26 @@
-name: Elden full-source image build (private qualified runner)
+name: Elden source build with approved OnePlus DTB exception (private runner)
 
 # Manual only. This is NOT a standard hosted-runner build: the private runner must be
 # owner-controlled, x86_64 Linux, Docker + KVM capable, and free-space qualified.
+# Owner approved one exception: the packaging DTB comes from the pinned OnePlus setup-boot
+# image. Everything else is compiled from source; that DTB is not generated from source.
 # It has no GitHub secrets. Apple inputs and an age-encrypted firmware vault are mounted
 # by the owner outside the repository and outside Actions-managed storage.
 on:
   workflow_dispatch:
     inputs:
       confirm_source_build:
-        description: "Type PRIVATE-FULL-SOURCE to acknowledge runner ownership and private Apple inputs"
+        description: "Type PRIVATE-APPROVED-SOURCE-BUILD to acknowledge private inputs and the approved OnePlus DTB exception"
         required: true
         type: string
       allow_pinned_abl_dtb:
-        description: "EXPLICIT EXCEPTION: permit only erhai-abl.dtb from the pinned prebuilt setup-boot image"
+        description: "Owner-approved EXPLICIT EXCEPTION: use only erhai-abl.dtb from the pinned OnePlus setup-boot image"
         required: true
         type: choice
         options:
           - "no"
           - "yes"
-        default: "no"
+        default: "yes"
       disk_gib:
         description: "Target tablet UFS capacity; only 256 or 512 (not RAM)"
         required: true
@@ -37,6 +39,7 @@ concurrency:
 
 jobs:
   private-full-source:
+    name: Build with approved OnePlus DTB exception
     if: github.repository == 'Xran66/legion-y700-gen4-macos' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, linux, x64, elden-source]
     timeout-minutes: 1440
@@ -48,7 +51,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          [ "$CONFIRM" = "PRIVATE-FULL-SOURCE" ]
+          [ "$CONFIRM" = "PRIVATE-APPROVED-SOURCE-BUILD" ]
           [ "$REF_NAME" = "main" ]
           [ "$GITHUB_ACTOR" = "Xran66" ]
       - name: Checkout this exact reviewed commit without persisted credentials
@@ -105,14 +108,14 @@ jobs:
               env.write(f"ELDEN_OUTPUT_ROOT={output_root}\nELDEN_OUT={output}\n")
           print("Private input, vault and persistent output root are present; contents are not uploaded.")
           PY
-      - name: Validate locked source-only settings before any build
+      - name: Validate private build requirements and approved DTB exception
         env:
           ELDEN_DISK_GIB: ${{ inputs.disk_gib }}
           ELDEN_DTB_EXCEPTION: ${{ inputs.allow_pinned_abl_dtb }}
         run: |
           set -euo pipefail
           test "$ELDEN_DTB_EXCEPTION" = "yes" || {
-            echo "Refusing strict mode: erhai-abl.dtb has no upstream from-source recipe. See docs/SOURCE_BUILD_ACTIONS.md."
+            echo "allow_pinned_abl_dtb=no: the runtime guard will refuse a build that packages the OnePlus DTB. Set yes only to use the owner-approved exception."
             exit 1
           }
           test -r /dev/kvm && test -w /dev/kvm
@@ -184,7 +187,7 @@ jobs:
           print("Created a per-run private account configuration; its password is not printed or uploaded.")
           PY
           echo "ELDEN_RECIPE_PATH=$ELDEN_WORK/private-recipe.toml" >> "$GITHUB_ENV"
-      - name: Run upstream full-source preflight with owner-provisioned Apple inputs
+      - name: Run upstream source-build preflight with owner-provisioned Apple inputs
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -223,7 +226,7 @@ jobs:
           python3 tools/build desktop --inputs "$ELDEN_INPUTS" --output "$ELDEN_OUT" \
             --esp --persistent-data --reset-after 0 --disk-size-mib "$ELDEN_DISK_MIB" \
             --recipe "$ELDEN_RECIPE_PATH"
-      - name: Require final artifacts and run fork source-built release gates
+      - name: Require final artifacts and run fork static release gates
         run: |
           set -euo pipefail
           OUT="$ELDEN_OUT"
