@@ -141,6 +141,11 @@ class SourceAuditTests(unittest.TestCase):
         self.assertIn("ELDEN_RECIPE_PATH", wf)
         self.assertNotIn("ELDEN_HIDPI_PORTRAIT:", wf)
         self.assertIn("ELDEN_DISK_MIB", wf)
+        verifier_lines = [line.strip() for line in wf.splitlines() if "scripts/verify_release.py" in line]
+        self.assertTrue(verifier_lines)
+        self.assertNotIn("--strict-caution", wf)
+        self.assertIn("--profile gpu_touch_wifi_usb_s4b6b_dpuflip", wf)
+        self.assertIn('sha256sum "$OUT/BOOT.BIN" "$OUT/erhai-esp.fd"', wf)
         self.assertIn("all reused build, compiler and Git caches removed", wf)
         self.assertIn("actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683", wf)
 

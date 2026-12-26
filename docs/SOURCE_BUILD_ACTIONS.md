@@ -54,17 +54,17 @@
 - **专用自托管 x86_64 Linux 运行器**，标签 `self-hosted`, `linux`, `x64`, `elden-source`。需要可读写 `/dev/kvm`、可用的 Docker（当前用户可访问）、**75 GiB 空闲输出空间**，Docker 存储另约需 8 GiB，Apple 输入空间另计。标准 `ubuntu-latest` 托管运行器不具备且不应假设有这些条件；该 job 也不会调度到它们。
 - 工具：Python 3.12+、Docker；宿主依赖 `git, patch, tar, xz-utils, cpio, dpkg, zstd, file, make, gcc, libc6-dev, gcc-13, busybox-static, qemu-system-x86, mtools, libelf1t64, liblzfse1, python3-cryptography, docker.io`（上游 `preflight` 会逐项报告）。Dockerfile 会在构建容器内编译锁定的开源 Apple 交叉工具链、IPv6 等源码；镜像构建会从锁定 Ubuntu 摘要及快照下载基础层和包，**这不是从空磁盘编译操作系统与编译器**。
 - 允许的锁文件下载：上游 `pins/*.lock.toml` 指定的源码/工具源码包，以及显式例外下的 setup-boot 镜像。工作流删除 `products/`、`compile-cache/`、`prebuilt/`、`git/` 的复用副本；不会下载上游预编译安装包。Dockerfile 相关的源码工具链编译与“不得用仓库已有预编译三件套”是两件事。
-- 完整构建输出目录必须在源码树之外；工作流在 `$RUNNER_TEMP/elden-private-<run-id>-<attempt>` 中暂存和构建，成功或失败都会删除解密后的临时源码和工作区。
+- 完整构建输出目录必须在源码树之外。工作流在 `$RUNNER_TEMP/elden-private-<run-id>-<attempt>` 中暂存**不清洗的临时源码、Apple 输入副本和每次生成的私有 recipe**；这些文件无论成功失败都会删除。实际的几百 GiB 构建输出则写到运行器所有者指定的持久目录 `ELDEN_PRIVATE_OUTPUT_ROOT/elden-source-<run-id>-<attempt>`，这样不会在任务结束时连产物一起删掉：**只有完整硬门禁通过（job 成功）才保留**；构建失败时清理未验证的输出，避免被误当作可用产物。输出里可能含账号信息、Apple 与设备私有材料，只能留在你的机器。
 
 ## GitHub Actions 与服务端设置
 
 1. 把代码推到 fork 的 `main` 后，[Source-only readiness audit](../../actions/workflows/source-audit.yml) 在标准 Ubuntu 运行器上执行：Python 合成测试 → 下载固定上游源码归档 → 应用八份补丁及新补丁 → 对真实暂存源码执行静态审计。它不访问设备，不读取 Apple 输入，不声明镜像编译成功。
 2. [Elden full-source image build (private qualified runner)](../../actions/workflows/source-build.yml) 只能手动 `workflow_dispatch`（必须在 fork 的 `main`），需要输入 `PRIVATE-FULL-SOURCE`，且只有 `Xran66` 的 dispatch 才通过身份检查。若你转交 repo ownership，请同步改这两个限定与 runner 权限。
-3. 在这台私有运行器上设置 **Repository variables**（不是 GitHub secrets）：`ELDEN_PRIVATE_INPUTS` 指向本地 Apple 输入目录；`ELDEN_PRIVATE_VAULT` 指向本地 age 密文库目录。两者必须是构建机绝对路径、位于 checkout 之外。可另建 `elden-private-builder` environment 并开启 required reviewers；运行器账户必须具备读取这两处权限。
+3. 在这台私有运行器上设置 **Repository variables**（不是 GitHub secrets）：`ELDEN_PRIVATE_INPUTS` 指向本地 Apple 输入目录；`ELDEN_PRIVATE_VAULT` 指向本地 age 密文库目录；`ELDEN_PRIVATE_OUTPUT_ROOT` 指向可写且位于 checkout 之外的持久输出根目录（实际产物在其每个 run 的独立子目录）。三者必须是构建机绝对路径、位于 checkout 之外，输入/密文库和输出根不可互相嵌套。可另建 `elden-private-builder` environment 并开启 required reviewers；运行器账户必须具备读取两处输入与写输出的权限。输出根所在文件系统必须满足上游 75 GiB 可用空间要求；`$RUNNER_TEMP` 还要放得下源码、暂存 Apple 输入副本（建议另留显著空间）。
 4. 工作流把 Apple 输入复制到每 run 的新目录后删除其中旧的 `products`、`compile-cache`、`prebuilt`、`git` 缓存，避免已构建的 XNU/图形/辅助工具混入本次结果。Apple 输入绝不进入 checkout。每次 run 生成仅存在于这台机器的私有账号 recipe，密码随机且不打印。
 5. **当前默认会被明确的源码缺口挡住**：`allow_pinned_abl_dtb=no` 时，步骤在构建前拒绝。只有此输入选 `yes` 才走“唯一打包 DTB 例外”，并在日志中显式注明。还需要显式选择 `disk_gib`：`256` 对应 macOS 盘 214422 MiB，`512` 对应 458486 MiB；只按**平板 UFS 容量**选，不是 RAM 容量。不需要也不要在 GitHub Secrets 里放平板密码、Apple 密钥、固件密钥或固件明文；本流程不会 `upload-artifact`，也不创建 GitHub Release。
 6. 不要把公共 fork 的 PR 直接路由到能读取私有 Apple 材料的 runner。仅在受信任 `main` 上手动运行；分支保护只允许你自己合并。自托管 runner 上的 Docker daemon、构建脚本和输出由你掌控；永久删除旧 Docker 镜像、临时目录、旧运行日志需按你的运行器策略管理。
-7. 运行器上预存的 Docker 构建镜像同名 tag **会在本次没有新鲜构建回执时被拒绝**；重新运行前要由运维移除这次测试的镜像，或为每次验证换成干净 runner。这样避免先前的构建产物被误记为这次从源码生成。成功线是上游 preflight 通过、内核/驱动/固件/系统盘/BOOT.BIN 全生成，最后调用仓库原有 `scripts/verify_release.py --boot-bin ... --project-img ... --strict-caution`。目前此线尚未跑通，不作为成功承诺。
+7. 运行器上预存的 Docker 构建镜像同名 tag **会在本次没有新鲜构建回执时被拒绝**；重新运行前要由运维移除这次测试的镜像，或为每次验证换成干净 runner。这样避免先前的构建产物被误记为这次从源码生成。成功线是上游 preflight 通过、内核/驱动/固件/系统盘/BOOT.BIN 全生成，最后调用仓库现有 `scripts/verify_release.py --boot-bin ... --project-img ...` 语义的发布检查（不禁止当前 profile 有意启用的 5 个 caution 模块，否则会误报失败）。未签名 `boot_a`、未做 Stage 2B 打包及实机启动，所以即使通过也只说明构建产物满足当前静态门禁，不等于可刷机或已验证启动。该检查只对 `/Users/.../BOOT.BIN`、`erhai-esp.fd`、项目/数据种子计算 SHA-256，不会耗时读取完整的 448 GiB 稀疏 `disk.img`。目前此线尚未跑通，不作为成功承诺。
 
 ## 私有运行时输入：仅本机加密流程
 

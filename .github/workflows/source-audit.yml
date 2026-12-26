@@ -5,8 +5,10 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/source-audit.yml"
+      - ".github/workflows/source-build.yml"
       - ".gitattributes"
       - "scripts/source_build/**"
+      - "tests/test_source_actions.py"
       - "patches/v0.15.0-elden/**"
       - "boards/elden/**"
       - "config/elden_config.toml"
@@ -14,7 +16,9 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/source-audit.yml"
+      - ".github/workflows/source-build.yml"
       - "scripts/source_build/**"
+      - "tests/test_source_actions.py"
       - "patches/v0.15.0-elden/**"
       - "boards/elden/**"
       - "config/elden_config.toml"
@@ -45,6 +49,7 @@ jobs:
         run: |
           python3 -m pip install --quiet --disable-pip-version-check --no-cache-dir -r scripts/source_build/requirements-vault.txt
           python3 -m unittest discover -s scripts/source_build/tests -p 'test_source_audit.py' -v
+          python3 -m unittest tests.test_source_actions -v
       - name: Fetch pinned upstream, apply eight patches and staging changes
         run: |
           python3 scripts/source_build/prepare_source.py \

@@ -74,22 +74,36 @@ jobs:
         env:
           ELDEN_PRIVATE_INPUTS: ${{ vars.ELDEN_PRIVATE_INPUTS }}
           ELDEN_PRIVATE_VAULT: ${{ vars.ELDEN_PRIVATE_VAULT }}
+          ELDEN_PRIVATE_OUTPUT_ROOT: ${{ vars.ELDEN_PRIVATE_OUTPUT_ROOT }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
           import os
           from pathlib import Path
-          for key in ("ELDEN_PRIVATE_INPUTS", "ELDEN_PRIVATE_VAULT"):
+          for key in ("ELDEN_PRIVATE_INPUTS", "ELDEN_PRIVATE_VAULT", "ELDEN_PRIVATE_OUTPUT_ROOT"):
               p = Path(os.environ.get(key, ""))
               if not p.is_absolute() or not p.is_dir():
                   raise SystemExit(f"{key} must be an absolute existing private-host directory outside the checkout")
               if p.is_relative_to(Path.cwd()):
                   raise SystemExit(f"{key} must not be inside the checkout")
+          output_root = Path(os.environ["ELDEN_PRIVATE_OUTPUT_ROOT"]).resolve()
+          if not os.access(output_root, os.W_OK):
+              raise SystemExit("ELDEN_PRIVATE_OUTPUT_ROOT is not writable by the runner account")
+          for key in ("ELDEN_PRIVATE_INPUTS", "ELDEN_PRIVATE_VAULT"):
+              private = Path(os.environ[key]).resolve()
+              if output_root == private or output_root.is_relative_to(private):
+                  raise SystemExit("ELDEN_PRIVATE_OUTPUT_ROOT must not be inside a private input/vault directory")
           vault = Path(os.environ["ELDEN_PRIVATE_VAULT"])
           for name in ("firmware-identity.txt", "firmware-manifest.json", "inputs"):
               if not (vault / name).exists():
                   raise SystemExit(f"private vault fixture missing {name}")
-          print("Private input and vault fixture directories are present; contents are not uploaded.")
+          run_name = f"elden-source-{os.environ['RUN_ID']}-{os.environ['RUN_ATTEMPT']}"
+          output = output_root / run_name
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"ELDEN_OUTPUT_ROOT={output_root}\nELDEN_OUT={output}\n")
+          print("Private input, vault and persistent output root are present; contents are not uploaded.")
           PY
       - name: Validate locked source-only settings before any build
         env:
@@ -104,7 +118,9 @@ jobs:
           test -r /dev/kvm && test -w /dev/kvm
           python3 --version
           docker version
-          df -Pk "$RUNNER_TEMP" "$ELDEN_WORK" | tail -n +2
+          test ! -e "$ELDEN_OUT"
+          mkdir -m 700 "$ELDEN_OUT"
+          df -Pk "$RUNNER_TEMP" "$ELDEN_WORK" "$ELDEN_OUT" | tail -n +2
           case "$ELDEN_DISK_GIB" in
             256) echo "ELDEN_DISK_MIB=214422" >> "$GITHUB_ENV" ;;
             512) echo "ELDEN_DISK_MIB=458486" >> "$GITHUB_ENV" ;;
@@ -176,7 +192,7 @@ jobs:
           from pathlib import Path
           repo = Path(os.environ["ELDEN_REPO"])
           inputs = Path(os.environ["ELDEN_INPUTS"])
-          output = Path(os.environ["ELDEN_WORK"]) / "out"
+          output = Path(os.environ["ELDEN_OUT"])
           mods = runpy.run_path(str(repo / "tools/build"))
           problems = runpy.run_path(str(repo / "tools/build-support/preflight.py"))["check"](
               output, inputs, mods["PIN"], mods["digest"], prebuilt=False,
@@ -203,27 +219,36 @@ jobs:
           # No --prebuilt, --from-source is valid only for `bundle`, and the upstream filename `bundle`
           # is hard-wired to erhai (OnePlus) layout. Use the documented elden target sequence.
           cd "$ELDEN_REPO"
-          python3 tools/build kernel --inputs "$ELDEN_INPUTS" --output "$ELDEN_WORK/out"
-          python3 tools/build desktop --inputs "$ELDEN_INPUTS" --output "$ELDEN_WORK/out" \
+          python3 tools/build kernel --inputs "$ELDEN_INPUTS" --output "$ELDEN_OUT"
+          python3 tools/build desktop --inputs "$ELDEN_INPUTS" --output "$ELDEN_OUT" \
             --esp --persistent-data --reset-after 0 --disk-size-mib "$ELDEN_DISK_MIB" \
             --recipe "$ELDEN_RECIPE_PATH"
       - name: Require final artifacts and run fork source-built release gates
         run: |
           set -euo pipefail
-          OUT="$ELDEN_WORK/out"
+          OUT="$ELDEN_OUT"
           test -s "$OUT/BOOT.BIN"
           test -s "$OUT/erhai-esp.fd"
           test -s "$OUT/desktop/volumes/scratch-project.img"
           test -s "$OUT/desktop/volumes/scratch-disk.img"
           test -s "$OUT/desktop/volumes/graphics.trustcache"
+          # The selected profile enables modules intentionally tagged "caution" (Backlight,
+          # ErhaiPower, ErhaiAdsp, ErhaiButtons, Sm8750Dpu). These are warnings, not a
+          # flash gate failure. Use the same gate semantics as prepare_stage2b.py; with
+          # no signed boot_a or QDL package here, this proves build/static consistency only.
           python3 scripts/verify_release.py --boot-bin "$OUT/BOOT.BIN" \
             --project-img "$OUT/desktop/volumes/scratch-project.img" \
-            --profile gpu_touch_wifi_usb_s4b6b_dpuflip --strict-caution
-          sha256sum "$OUT/BOOT.BIN" "$OUT/erhai-esp.fd" "$OUT/desktop/volumes/disk.img" \
-            | tee "$ELDEN_WORK/artifact-sha256.txt"
-          echo "SOURCE BUILD FINISHED. Artifacts remain local under $OUT; nothing was uploaded."
-      - name: Remove decrypted staging on completion (success or failure)
+            --profile gpu_touch_wifi_usb_s4b6b_dpuflip
+          # disk.img is hundreds of GiB of sparse virtual storage; avoid an hours-long
+          # full-image hash just to report size. Hash the actual startup/project files.
+          sha256sum "$OUT/BOOT.BIN" "$OUT/erhai-esp.fd" \
+            "$OUT/desktop/volumes/scratch-project.img" "$OUT/desktop/volumes/scratch-disk.img" \
+            | tee "$OUT/SOURCE-BUILD-SHA256.txt"
+          echo "SOURCE BUILD FINISHED. Private artifacts remain under $OUT; nothing was uploaded."
+      - name: Remove throwaway staging; retain output only after a successful gate
         if: ${{ always() && env.ELDEN_WORK != '' }}
+        env:
+          JOB_STATUS: ${{ job.status }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -235,5 +260,15 @@ jobs:
               raise SystemExit("refusing cleanup of an unexpected workspace path")
           if w.exists():
               shutil.rmtree(w)
-          print("Removed the throwaway source/decrypted workspace.")
+          out = Path(os.environ.get("ELDEN_OUT", ""))
+          root = Path(os.environ.get("ELDEN_OUTPUT_ROOT", ""))
+          if os.environ.get("JOB_STATUS") != "success":
+              if (not out.is_absolute() or not root.is_absolute() or
+                      not out.name.startswith("elden-source-") or not out.is_relative_to(root)):
+                  raise SystemExit("refusing cleanup of an unexpected output path")
+              if out.exists():
+                  shutil.rmtree(out)
+              print("Build did not pass. Removed incomplete private output as well as throwaway staging.")
+          else:
+              print("Removed throwaway source, Apple-input clone and private recipe; kept the validated private output.")
           PY
